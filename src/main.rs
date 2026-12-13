@@ -1161,6 +1161,9 @@ struct Ctx {
 
 struct Runner {
     sock: Sock,
+    /// True when the last command that matched a target saw a pop-up window. BACK then has a
+    /// menu to dismiss, which is a different job from leaving the screen.
+    popup_seen_last_match: bool,
 }
 
 impl Runner {
@@ -1197,6 +1200,7 @@ impl Runner {
 
     fn matches(&mut self, target: &Target) -> Result<(Vec<Node>, Vec<usize>), String> {
         let nodes = dump(&mut self.sock)?;
+        self.popup_seen_last_match = nodes.iter().any(|node| node.window > 0);
         let anchor = match &target.below {
             Some(b) => {
                 let at = Target { spec: Spec::Text(b.clone()), below: None, index: 0, rel: None };
@@ -1296,6 +1300,7 @@ impl Runner {
             Yaml::Map(entries) if entries.len() == 1 => (entries[0].0.as_str(), Some(&entries[0].1)),
             _ => return Err("malformed step".into()),
         };
+        let had_popup_after_tap = self.popup_seen_last_match;
         match cmd {
             "launchApp" | "stopApp" | "killApp" => {
                 // droidsim serves one app per instance, and `am force-stop` tears the instance
@@ -1433,6 +1438,12 @@ impl Runner {
                         let popup_open = dump(&mut self.sock)
                             .map(|nodes| nodes.iter().any(|node| node.window > 0))
                             .unwrap_or(false);
+                        if std::env::var("SENSEI_DEBUG_TAP").is_ok() {
+                            eprintln!(
+                                "tap ({x},{y}) popup_open={popup_open} popup_target={popup_target} -> {}",
+                                if popup_open && !popup_target { "TAP AGAIN" } else { "once" }
+                            );
+                        }
                         self.sock.tap(x, y)?;
                         if popup_open && !popup_target {
                             if std::env::var("SENSEI_DEBUG_POPUP").is_ok() {
@@ -1450,6 +1461,9 @@ impl Runner {
                             settle(&mut self.sock, 700);
                             self.sock.tap(x, y)?;
                         }
+                        self.popup_seen_last_match = dump(&mut self.sock)
+                            .map(|nodes| nodes.iter().any(|node| node.window > 0))
+                            .unwrap_or(false);
                     }
                 }
                 Ok(format!("{cmd} ({x},{y})"))
@@ -1519,6 +1533,19 @@ impl Runner {
                 let before = dump(&mut self.sock).ok();
                 let popup_open =
                     before.as_ref().map(|n| n.iter().any(|node| node.window > 0)).unwrap_or(false);
+                if std::env::var("SENSEI_DEBUG_BACK").is_ok() {
+                    let count = before.as_ref().map(|n| n.len()).unwrap_or(0);
+                    eprintln!(
+                        "back: dump_ok={} nodes={count} popup_open={popup_open} had_popup_before={had_popup_after_tap}",
+                        before.is_some()
+                    );
+                }
+                if !popup_open && had_popup_after_tap {
+                    // The tap before this one opened a menu that has since closed on its own.
+                    // The flow pressed BACK to dismiss it, and it is already gone: pressing again
+                    // would leave the Session instead.
+                    return Ok("back: the menu had closed itself, nothing to dismiss".into());
+                }
                 self.sock.back()?;
                 if popup_open {
                     settle(&mut self.sock, 700);
@@ -1872,7 +1899,7 @@ fn run_flow(
             return result;
         }
     };
-    let mut runner = Runner { sock };
+    let mut runner = Runner { sock, popup_seen_last_match: false };
     settle(&mut runner.sock, 5000);
 
     let mut env_map: HashMap<String, String> = env::vars().collect();
