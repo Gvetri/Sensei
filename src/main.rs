@@ -566,7 +566,6 @@ fn start_app(instance: &str, apk: &str, fresh: bool) -> Result<f64, String> {
 struct Runner {
     sock: Sock,
     shots: Option<PathBuf>,
-    calls: u32,
 }
 
 impl Runner {
@@ -795,7 +794,7 @@ fn run_flow(path: &Path, apk: &str, instance: &str, fresh: bool,
             return result;
         }
     };
-    let mut runner = Runner { sock, shots, calls: 0 };
+    let mut runner = Runner { sock, shots };
 
     for (i, step) in flow.steps.iter().enumerate() {
         let t0 = Instant::now();
