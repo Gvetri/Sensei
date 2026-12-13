@@ -27,10 +27,11 @@ Per-flow cost is roughly 0.9–1.4 s including a clean app start.
 
 ## See the difference
 
-[![Sensei vs Maestro](docs/sensei-vs-maestro.png)](docs/sensei-vs-maestro.mp4)
+![Sensei finishes 10 flows in 10.4 s on the left while Maestro is still running on the right](docs/sensei-vs-maestro.webp)
 
 Same 10 flows, same assertions, real time: Sensei finishes in **10.4 s** (left pane goes
-**DONE**) while Maestro keeps running to 59 s.
+**DONE**) while Maestro keeps running to 59 s. If the animation does not play in your viewer,
+open the [full-quality MP4](docs/sensei-vs-maestro.mp4).
 
 ## Requirements
 
