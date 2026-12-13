@@ -1434,17 +1434,37 @@ impl Runner {
                 let text = arg.and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let text = expand(&text, &ctx.env);
                 // a tap focuses a field on the next frame; texting before that lands in
-                // nothing (droidsim commits to DecorView with no editor). Wait for focus.
+                // nothing (droidsim commits to DecorView with no editor). Wait for focus, and if
+                // the field never takes it, tap the single editable field and try again.
+                let focused = |nodes: &[Node]| nodes.iter().any(|n| n.class.ends_with("EditText") && n.focused);
+                let mut ready = false;
                 let deadline = Instant::now() + std::time::Duration::from_millis(2000);
                 loop {
                     let nodes = dump(&mut self.sock)?;
-                    let focused = nodes.iter().any(|n| {
-                        n.class.ends_with("EditText") && n.focused
-                    });
-                    if focused || Instant::now() >= deadline {
+                    if focused(&nodes) {
+                        ready = true;
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        if let Some(field) = nodes.iter().find(|n| n.class.ends_with("EditText")) {
+                            if let Some(b) = field.bounds {
+                                self.sock.tap((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)?;
+                                let retry = Instant::now() + std::time::Duration::from_millis(1500);
+                                while Instant::now() < retry {
+                                    std::thread::sleep(std::time::Duration::from_millis(40));
+                                    if focused(&dump(&mut self.sock)?) {
+                                        ready = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+                if !ready {
+                    return Err("inputText: no editable field took focus".into());
                 }
                 self.sock.text(&text)?;
                 Ok(format!("typed {text:?}"))
@@ -1547,18 +1567,26 @@ impl Runner {
                 }
             }
             "waitForAnimationToEnd" => {
+                // A tap's effect lands on a later frame: two identical dumps immediately after the
+                // tap do NOT mean the screen settled. Wait for a change first, then for stability.
                 let mut prev: Vec<(String, String)> = Vec::new();
                 let mut stable = 0;
+                let mut changed = false;
                 let start = Instant::now();
-                while stable < 2 && start.elapsed().as_secs() < 20 {
+                while (stable < 2 || !changed) && start.elapsed().as_millis() < 1_200 {
                     let nodes = dump(&mut self.sock)?;
                     let cur: Vec<(String, String)> =
                         nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect();
-                    stable = if cur == prev { stable + 1 } else { 1 };
+                    if cur != prev {
+                        changed = true;
+                        stable = 0;
+                    } else {
+                        stable += 1;
+                    }
                     prev = cur;
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(16));
                 }
-                Ok("stable".into())
+                Ok(if changed { "stable".into() } else { "stable (no change seen)".into() })
             }
             "takeScreenshot" => {
                 let name = arg.and_then(|v| v.as_str()).unwrap_or("shot").to_string();
