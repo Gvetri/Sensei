@@ -125,6 +125,7 @@ struct Node {
     class: String,
     bounds: Option<[i32; 4]>,
     clickable: bool,
+    focused: bool,
     shown: bool,
     visibility: String,
 }
@@ -314,6 +315,11 @@ impl<'a> Json<'a> {
                 "clickable" => {
                     self.ws();
                     n.clickable = self.i < self.b.len() && self.b[self.i] == b't';
+                    self.skip();
+                }
+                "focused" => {
+                    self.ws();
+                    n.focused = self.i < self.b.len() && self.b[self.i] == b't';
                     self.skip();
                 }
                 "children" => self.array(out),
@@ -1247,6 +1253,19 @@ impl Runner {
             "inputText" => {
                 let text = arg.and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let text = expand(&text, &ctx.env);
+                // a tap focuses a field on the next frame; texting before that lands in
+                // nothing (droidsim commits to DecorView with no editor). Wait for focus.
+                let deadline = Instant::now() + std::time::Duration::from_millis(2000);
+                loop {
+                    let nodes = dump(&mut self.sock)?;
+                    let focused = nodes.iter().any(|n| {
+                        n.class.ends_with("EditText") && n.focused
+                    });
+                    if focused || Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
                 self.sock.text(&text)?;
                 Ok(format!("typed {text:?}"))
             }
