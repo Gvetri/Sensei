@@ -1044,6 +1044,7 @@ struct Ctx {
     timeout: u64,
     shots: Option<PathBuf>,
     instance: String,
+    apk: String,
     depth: usize,
 }
 
@@ -1174,10 +1175,26 @@ impl Runner {
             _ => return Err("malformed step".into()),
         };
         match cmd {
-            // droidsim runs one app inside one instance and `am force-stop` tears the instance
-            // down, so a mid-flow relaunch needs a full instance restart (stop, spawn, reconnect).
-            // That is not implemented yet; the flows that relaunch are listed in the lane notes.
-            "launchApp" | "stopApp" | "killApp" => Ok("lifecycle handled by sensei".into()),
+            "launchApp" | "stopApp" | "killApp" => {
+                // droidsim serves one app per instance, and `am force-stop` tears the instance
+                // down. A relaunch is therefore an instance restart on the same data directory:
+                // app state survives, which is what a flow tests with a mid-flow launchApp
+                // (Maestro stops and starts the process as well).
+                let instance = ctx.instance.clone();
+                let apk = ctx.apk.clone();
+                let _ = self.sock.cmd("quit");
+                let t = Instant::now();
+                while t.elapsed().as_secs() < 15 && alive(&instance) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if cmd != "launchApp" {
+                    return Ok(format!("stopped {instance}"));
+                }
+                start_app(&instance, &apk, false)?;
+                self.sock = Sock::connect(&socket_path(&instance))?;
+                settle(&mut self.sock, 5_000);
+                Ok(format!("launched {instance}"))
+            }
             "assertVisible" | "assertNotVisible" => {
                 let node = arg.ok_or("assert needs a selector")?;
                 let target = target_from(node, &ctx.env)?;
@@ -1635,6 +1652,7 @@ fn run_flow(
         timeout: default_timeout,
         shots,
         instance: instance.to_string(),
+        apk: apk.to_string(),
         depth: 0,
     };
 
