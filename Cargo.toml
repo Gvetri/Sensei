@@ -5,6 +5,7 @@ edition = "2021"
 description = "Maestro-style YAML UI-test runner for droidsim (apksim), driven over its control socket"
 repository = "https://github.com/Gvetri/Sensei"
 readme = "README.md"
+license = "MIT"
 
 [[bin]]
 name = "sensei"

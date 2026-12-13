@@ -101,3 +101,7 @@ These are the cases for a Maestro fallback: same YAML, second backend.
 Pilot quality. The engine is feature-complete for the supported subset and was validated on a
 10-flow suite against a real app. See [GUIDE.md](GUIDE.md) for the agent migration guide and
 the full command matrix.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
