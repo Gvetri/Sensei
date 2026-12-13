@@ -1007,6 +1007,21 @@ fn socket_path(instance: &str) -> PathBuf {
     Path::new(&home).join(".apksim/run").join(instance).join("control.sock")
 }
 
+/// Remove the app's private storage so a `clearState: true` launch starts from nothing.
+///
+/// The installed package lives under `data/app`, which must stay; `data/data` and
+/// `data/user_de/0` hold preferences, files and databases.
+fn clear_app_data(instance: &str, app: &str) {
+    let home = env::var("HOME").unwrap_or_else(|_| ".".into());
+    let run = Path::new(&home).join(".apksim/run").join(instance);
+    for rel in [format!("data/data/{app}"), format!("data/user_de/0/{app}")] {
+        let path = run.join(rel);
+        if path.exists() {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
 fn alive(instance: &str) -> bool {
     let path = socket_path(instance);
     if !path.exists() {
@@ -1057,6 +1072,7 @@ struct Ctx {
     shots: Option<PathBuf>,
     instance: String,
     apk: String,
+    app_id: String,
     depth: usize,
 }
 
@@ -1194,6 +1210,12 @@ impl Runner {
                 // (Maestro stops and starts the process as well).
                 let instance = ctx.instance.clone();
                 let apk = ctx.apk.clone();
+                let app = ctx.app_id.clone();
+                let clear = arg
+                    .and_then(|v| v.get("clearState"))
+                    .and_then(|v| v.as_str())
+                    .map(|v| v == "true")
+                    .unwrap_or(false);
                 let _ = self.sock.cmd("quit");
                 let t = Instant::now();
                 while t.elapsed().as_secs() < 15 && alive(&instance) {
@@ -1201,6 +1223,9 @@ impl Runner {
                 }
                 if cmd != "launchApp" {
                     return Ok(format!("stopped {instance}"));
+                }
+                if clear && !app.is_empty() {
+                    clear_app_data(&instance, &app);
                 }
                 start_app(&instance, &apk, false)?;
                 self.sock = Sock::connect(&socket_path(&instance))?;
@@ -1453,6 +1478,11 @@ impl Runner {
                         let flow = parse_flow(&text);
                         let sub = Ctx {
                             base: p.parent().unwrap_or(Path::new(".")).to_path_buf(),
+                            app_id: if flow.app_id.is_empty() {
+                                ctx.app_id.clone()
+                            } else {
+                                flow.app_id.clone()
+                            },
                             depth: ctx.depth + 1,
                             ..ctx.clone()
                         };
@@ -1669,6 +1699,7 @@ fn run_flow(
         shots,
         instance: instance.to_string(),
         apk: apk.to_string(),
+        app_id: flow.app_id.clone(),
         depth: 0,
     };
 
