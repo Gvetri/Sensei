@@ -1435,6 +1435,18 @@ impl Runner {
                             .unwrap_or(false);
                         self.sock.tap(x, y)?;
                         if popup_open && !popup_target {
+                            if std::env::var("SENSEI_DEBUG_POPUP").is_ok() {
+                                if let Ok(nodes) = dump(&mut self.sock) {
+                                    let top = nodes
+                                        .iter()
+                                        .filter(|n| n.window > 0)
+                                        .map(|n| format!("{}#{} '{}'", n.class, n.id, n.text))
+                                        .take(4)
+                                        .collect::<Vec<_>>()
+                                        .join(" | ");
+                                    eprintln!("retry at ({x},{y}): popup nodes: {top}");
+                                }
+                            }
                             settle(&mut self.sock, 700);
                             self.sock.tap(x, y)?;
                         }
@@ -1498,8 +1510,9 @@ impl Runner {
                 // frame, and press once more when a pop-up was open and the screen did not change.
                 settle(&mut self.sock, 800);
                 // The scrim of a closing menu is not part of the view tree, so "stable" can be
-                // true while it still swallows touches; give it a fixed beat.
-                std::thread::sleep(Duration::from_millis(250));
+                // true while it still swallows touches; give it a short beat. Longer than this
+                // and an open sheet closes itself before the press, so the press navigates.
+                std::thread::sleep(Duration::from_millis(80));
                 let signature = |nodes: &[Node]| {
                     nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect::<Vec<_>>()
                 };
@@ -1568,6 +1581,9 @@ impl Runner {
                 let target = target_from(elem, &ctx.env)?;
                 let dir = node.get("direction").and_then(|v| v.as_str()).unwrap_or("DOWN").to_uppercase();
                 let timeout = node.get("timeout").and_then(|v| v.as_i64()).unwrap_or(ctx.timeout as i64) as u64;
+                // A scroll that starts while a screen is still animating (a closing menu, a
+                // transition) moves the list from a stale position and the target is never found.
+                settle(&mut self.sock, 800);
                 let start = Instant::now();
                 let mut attempts = 0;
                 loop {
@@ -1873,6 +1889,11 @@ fn run_flow(
     };
 
     for (i, step) in flow.steps.iter().enumerate() {
+        // Compose commits a tap's state change over the next frames. Five frames at 60 Hz is
+        // enough for the tree to show the new state; a longer pause starts to outlive the app's
+        // own transient UI (a message-actions sheet closes itself), which breaks flows that press
+        // BACK to dismiss it. Steps that need a settled screen settle it explicitly instead.
+        std::thread::sleep(Duration::from_millis(80));
         let t0 = Instant::now();
         let outcome = runner.execute(step, &ctx);
         let ms = t0.elapsed().as_millis() as f64;
