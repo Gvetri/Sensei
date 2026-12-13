@@ -121,6 +121,7 @@ impl Sock {
 struct Node {
     text: String,
     id: String,
+    class: String,
     bounds: Option<[i32; 4]>,
     clickable: bool,
     shown: bool,
@@ -273,6 +274,7 @@ impl<'a> Json<'a> {
             }
             match key.as_str() {
                 "text" => n.text = self.string(),
+                "class" => n.class = self.string(),
                 "id" => n.id = self.string(),
                 "resourceId" => {
                     let v = self.string();
@@ -1045,7 +1047,7 @@ impl Runner {
             .collect()
     }
 
-    fn find_target(&mut self, target: &Target) -> Result<Vec<usize>, String> {
+    fn matches(&mut self, target: &Target) -> Result<(Vec<Node>, Vec<usize>), String> {
         let nodes = dump(&mut self.sock)?;
         let anchor = match &target.below {
             Some(b) => {
@@ -1058,7 +1060,11 @@ impl Runner {
         if let Some(a) = anchor {
             hits.retain(|i| nodes[*i].bounds.map(|b| b[1] >= a[3] - 8).unwrap_or(false));
         }
-        Ok(hits)
+        Ok((nodes, hits))
+    }
+
+    fn find_target(&mut self, target: &Target) -> Result<Vec<usize>, String> {
+        Ok(self.matches(target)?.1)
     }
 
     fn wait_target(&mut self, target: &Target, present: bool, timeout_ms: u64) -> Result<u64, String> {
@@ -1179,11 +1185,28 @@ impl Runner {
                     _ => {
                         let start = Instant::now();
                         loop {
-                            let hits = self.find_target(&target)?;
+                            let (nodes, hits) = self.matches(&target)?;
                             if let Some(i) = hits.get(index) {
-                                let nodes = dump(&mut self.sock)?;
-                                let b = nodes[*i].bounds.ok_or("node has no bounds")?;
-                                break ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
+                                let node = &nodes[*i];
+                                let b = node.bounds.ok_or("node has no bounds")?;
+                                let mut cx = (b[0] + b[2]) / 2;
+                                let mut cy = (b[1] + b[3]) / 2;
+                                // a label used as a tap target: aim at the editable field
+                                // that contains it, otherwise focus never moves
+                                if !node.class.ends_with("EditText") {
+                                    if let Some(f) = nodes.iter().find(|n| {
+                                        n.class.ends_with("EditText")
+                                            && n.bounds.map(|fb| {
+                                                cx >= fb[0] && cx <= fb[2] && cy >= fb[1] && cy <= fb[3]
+                                            }).unwrap_or(false)
+                                    }) {
+                                        if let Some(fb) = f.bounds {
+                                            cx = (fb[0] + fb[2]) / 2;
+                                            cy = (fb[1] + fb[3]) / 2;
+                                        }
+                                    }
+                                }
+                                break (cx, cy);
                             }
                             if start.elapsed().as_millis() as u64 > ctx.timeout {
                                 return Err(format!("{} not found", target.describe()));
