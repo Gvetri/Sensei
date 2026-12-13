@@ -946,6 +946,8 @@ struct Target {
     spec: Spec,
     below: Option<String>,
     index: usize,
+    /// Relative tap offset inside the matched node, in percent (Maestro's `point: "90%,50%"`).
+    rel: Option<(f64, f64)>,
 }
 
 impl Target {
@@ -959,14 +961,24 @@ impl Target {
     }
 }
 
+fn relative_point(node: &Yaml, env: &HashMap<String, String>) -> Option<(f64, f64)> {
+    let raw = node.get("point")?.as_str()?;
+    let raw = expand(raw, env);
+    let (xs, ys) = raw.split_once(',')?;
+    let x = xs.trim().strip_suffix('%')?.trim().parse::<f64>().ok()?;
+    let y = ys.trim().strip_suffix('%')?.trim().parse::<f64>().ok()?;
+    Some((x, y))
+}
+
 fn target_from(node: &Yaml, env: &HashMap<String, String>) -> Result<Target, String> {
     let index = node.get("index").and_then(|v| v.as_i64()).unwrap_or(0).max(0) as usize;
     let below = node.get("below").and_then(|v| v.as_str()).map(|s| expand(s, env));
+    let rel = relative_point(node, env);
     if let Some(id) = node.get("id").and_then(|v| v.as_str()) {
-        return Ok(Target { spec: Spec::Id(expand(id, env)), below, index });
+        return Ok(Target { spec: Spec::Id(expand(id, env)), below, index, rel });
     }
     if let Some(t) = node.get("text").and_then(|v| v.as_str()) {
-        return Ok(Target { spec: Spec::Text(expand(t, env)), below, index });
+        return Ok(Target { spec: Spec::Text(expand(t, env)), below, index, rel });
     }
     if let Some(p) = node.get("point").and_then(|v| v.as_str()) {
         let p = expand(p, env);
@@ -974,17 +986,17 @@ fn target_from(node: &Yaml, env: &HashMap<String, String>) -> Result<Target, Str
             let (xs, ys) = (xs.trim(), ys.trim());
             if let (Some(xp), Some(yp)) = (xs.strip_suffix('%'), ys.strip_suffix('%')) {
                 if let (Ok(x), Ok(y)) = (xp.trim().parse::<f64>(), yp.trim().parse::<f64>()) {
-                    return Ok(Target { spec: Spec::PointPct(x, y), below, index });
+                    return Ok(Target { spec: Spec::PointPct(x, y), below, index, rel: None });
                 }
             }
             if let (Ok(x), Ok(y)) = (xs.parse::<i32>(), ys.parse::<i32>()) {
-                return Ok(Target { spec: Spec::Point(x, y), below, index });
+                return Ok(Target { spec: Spec::Point(x, y), below, index, rel: None });
             }
         }
         return Err(format!("bad point {p:?}"));
     }
     match node {
-        Yaml::Scalar(s) => Ok(Target { spec: Spec::Text(expand(s, env)), below: None, index: 0 }),
+        Yaml::Scalar(s) => Ok(Target { spec: Spec::Text(expand(s, env)), below: None, index: 0, rel: None }),
         _ => Err("step needs a selector".into()),
     }
 }
@@ -1077,7 +1089,7 @@ impl Runner {
         let nodes = dump(&mut self.sock)?;
         let anchor = match &target.below {
             Some(b) => {
-                let at = Target { spec: Spec::Text(b.clone()), below: None, index: 0 };
+                let at = Target { spec: Spec::Text(b.clone()), below: None, index: 0, rel: None };
                 self.find_in(&nodes, &at).first().and_then(|i| nodes[*i].bounds)
             }
             None => None,
@@ -1261,6 +1273,10 @@ impl Runner {
                                         }
                                     }
                                 }
+                                if let Some((px, py)) = target.rel {
+                                    cx = b[0] + (((b[2] - b[0]) as f64) * px / 100.0) as i32;
+                                    cy = b[1] + (((b[3] - b[1]) as f64) * py / 100.0) as i32;
+                                }
                                 break (cx, cy);
                             }
                             if start.elapsed().as_millis() as u64 > ctx.timeout {
@@ -1313,9 +1329,9 @@ impl Runner {
             }
             "eraseText" => {
                 let n = arg.and_then(|v| v.as_i64()).unwrap_or(20).max(0);
-                for _ in 0..n {
-                    self.sock.key("DEL")?;
-                }
+                // KEYCODE_DEL keystrokes are ignored by a Compose field here. deleteSurroundingText
+                // both ways clears the field wherever the tap left the cursor.
+                self.sock.cmd(&format!("input delete {n} {n}"))?;
                 Ok(format!("erased up to {n}"))
             }
             "pressKey" => {
@@ -1330,19 +1346,9 @@ impl Runner {
             "hideKeyboard" => Ok("hideKeyboard: no soft keyboard on droidsim".into()),
             "openLink" => {
                 let url = arg.and_then(|v| v.as_str()).map(|s| expand(s, &ctx.env)).unwrap_or_default();
-                let status = Command::new("android")
-                    .args([
-                        "apksim", "--instance", &ctx.instance, "--", "am", "start", "-a",
-                        "android.intent.action.VIEW", "-d", &url,
-                    ])
-                    .env("ANDROID_CLI_APKSIM", "1")
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map_err(|e| format!("openLink: {e}"))?;
-                if !status.success() {
-                    return Err(format!("openLink exited {status}"));
-                }
+                // droidsim's control socket has its own `am`; shelling out to the `android` CLI
+                // passes `-- am start …` as apksim arguments and exits with a usage error.
+                self.sock.cmd(&format!("am start -a android.intent.action.VIEW -d {url}"))?;
                 Ok(format!("opened {url}"))
             }
             "swipe" => {
