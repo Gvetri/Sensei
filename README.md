@@ -74,17 +74,35 @@ longer has an app process.
 
 ## YAML compatibility
 
-Files stay Maestro-shaped (`appId`, `---`, step list). Supported today: `launchApp` (+clearState),
-`assertVisible`, `assertNotVisible`, `extendedWaitUntil`, `tapOn` (text/id), `longPressOn`,
-`doubleTapOn`, `inputText`, `eraseText`, `pressKey`, `back`, `swipe` (percent or pixel points),
-`scroll`, `scrollUntilVisible`, `takeScreenshot`, `waitForAnimationToEnd`, `stopApp`.
+Files stay Maestro-shaped (`appId`, `---`, step list). Supported today:
 
-Matching follows Maestro: patterns are **full-match** with `.*` wildcards, not substrings.
-`.*Big Buck Bunny.*` matches, `LIBRARY` does not match `LIBRARY · 3 BOOKS`.
+- lifecycle: `launchApp` (+clearState), `stopApp`, `killApp`
+- assertions: `assertVisible`, `assertNotVisible` (text/id, `index`, `below`), `extendedWaitUntil`
+- input: `tapOn` (text/id/point/index), `longPressOn`, `doubleTapOn`, `inputText`, `eraseText`,
+  `pressKey`, `back`, `hideKeyboard` (no-op: droidsim has no soft keyboard)
+- motion: `swipe` (percent/pixel points or a node anchor), `scroll`, `scrollUntilVisible`
+- composition: `runFlow` (inline `when` + `commands`, or a file path), `repeat` (`times` + `while`)
+- evidence: `takeScreenshot`, `waitForAnimationToEnd`
+- `openLink` (intent VIEW)
 
-Not supported (keep those flows on Maestro): `runFlow`, `runScript`, `evalScript`, `assertTrue`,
-`repeat`, `retry`, clipboard, location, orientation, dark mode, airplane mode, permissions,
-screen recording, AI assertions.
+Matching follows Maestro: patterns are **full-match** regular expressions. Sensei implements the
+subset the journeys need: literals, `.`, `.*`, `+`, `?`, character classes (`[?]`, `[a-z]`, `[^x]`),
+groups, alternation, anchors and backslash escapes (`\[ send \]`). Plain text without
+metacharacters is compared as an exact, case-insensitive string.
+
+Environment variables are expanded from `${NAME}` in any string, using `--env NAME=value` or the
+process environment — so one flow file can run against different hosts:
+
+```bash
+sensei suite flows/ --env GATEWAY=https://127.0.0.1:18443 --env GATEWAY_HOST=127.0.0.1:18443
+```
+
+Sensei waits for UI idle after launch (two identical dumps) before running the first step, which is
+what Maestro does implicitly; without it a one-shot `runFlow: when` can race an appearing dialog.
+
+Not supported (keep those flows on Maestro): `runScript`, `evalScript`, `assertTrue`, `retry`,
+clipboard, location, orientation, dark mode, airplane mode, permissions, screen recording, AI
+assertions.
 
 ## Limits (droidsim)
 
