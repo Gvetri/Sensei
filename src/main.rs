@@ -125,6 +125,7 @@ struct Node {
     class: String,
     bounds: Option<[i32; 4]>,
     clickable: bool,
+    enabled: bool,
     focused: bool,
     shown: bool,
     visibility: String,
@@ -239,7 +240,8 @@ impl<'a> Json<'a> {
         }
     }
     fn object(&mut self, out: &mut Vec<Node>) {
-        let mut n = Node { shown: true, ..Default::default() };
+        let child_start = out.len();
+        let mut n = Node { shown: true, enabled: true, ..Default::default() };
         self.ws();
         if self.i >= self.b.len() || self.b[self.i] != b'{' {
             self.skip();
@@ -317,6 +319,11 @@ impl<'a> Json<'a> {
                     n.clickable = self.i < self.b.len() && self.b[self.i] == b't';
                     self.skip();
                 }
+                "enabled" => {
+                    self.ws();
+                    n.enabled = self.i < self.b.len() && self.b[self.i] == b't';
+                    self.skip();
+                }
                 "focused" => {
                     self.ws();
                     n.focused = self.i < self.b.len() && self.b[self.i] == b't';
@@ -330,6 +337,11 @@ impl<'a> Json<'a> {
         }
         if n.visibility.is_empty() {
             n.visibility = "VISIBLE".into();
+        }
+        if !n.enabled {
+            for child in &mut out[child_start..] {
+                child.enabled = false;
+            }
         }
         if !n.text.is_empty() || !n.id.is_empty() || n.clickable {
             out.push(n);
@@ -1197,10 +1209,20 @@ impl Runner {
                     }
                     _ => {
                         let start = Instant::now();
+                        let mut first_seen: Option<Instant> = None;
                         loop {
                             let (nodes, hits) = self.matches(&target)?;
                             if let Some(i) = hits.get(index) {
                                 let node = &nodes[*i];
+                                if !node.enabled {
+                                    let seen = *first_seen.get_or_insert_with(Instant::now);
+                                    if seen.elapsed().as_millis() < 500
+                                        && start.elapsed().as_millis() as u64 <= ctx.timeout
+                                    {
+                                        std::thread::sleep(POLL);
+                                        continue;
+                                    }
+                                }
                                 let b = node.bounds.ok_or("node has no bounds")?;
                                 let mut cx = (b[0] + b[2]) / 2;
                                 let mut cy = (b[1] + b[3]) / 2;
