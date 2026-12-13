@@ -129,6 +129,8 @@ struct Node {
     focused: bool,
     shown: bool,
     visibility: String,
+    /// Index of the window this node belongs to; higher means further to the front.
+    window: usize,
 }
 
 struct Json<'a> {
@@ -389,6 +391,73 @@ fn nodes_from_json(raw: &[u8]) -> Vec<Node> {
 }
 
 // ---------------- screen helpers ----------------
+/// Collect nodes grouped by window so a match can prefer the front-most window.
+///
+/// A pop-up that is animating out still reports its nodes for a few frames; without the window
+/// order a selector picks the dying pop-up instead of the dialog that replaced it.
+fn nodes_with_windows(raw: &[u8]) -> Vec<Node> {
+    let text = String::from_utf8_lossy(raw);
+    let Some(key) = text.find("\"windows\"") else {
+        return nodes_from_json(raw);
+    };
+    let mut i = key + "\"windows\"".len();
+    while i < raw.len() && raw[i] != b'[' {
+        i += 1;
+    }
+    i += 1;
+    let mut out: Vec<Node> = Vec::new();
+    let mut window_index = 0usize;
+    loop {
+        while i < raw.len() && matches!(raw[i], b' ' | b'\n' | b'\r' | b'\t' | b',') {
+            i += 1;
+        }
+        if i >= raw.len() || raw[i] != b'{' {
+            break;
+        }
+        let start = i;
+        let mut depth = 0i32;
+        let mut in_string = false;
+        let mut escaped = false;
+        while i < raw.len() {
+            let c = raw[i];
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if c == b'\\' {
+                    escaped = true;
+                } else if c == b'"' {
+                    in_string = false;
+                }
+            } else {
+                match c {
+                    b'"' => in_string = true,
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        let mut nodes = nodes_from_json(&raw[start..i]);
+        for node in nodes.iter_mut() {
+            node.window = window_index;
+        }
+        out.extend(nodes);
+        window_index += 1;
+    }
+    if out.is_empty() {
+        nodes_from_json(raw)
+    } else {
+        out
+    }
+}
+
 fn dump(sock: &mut Sock) -> Result<Vec<Node>, String> {
     let raw = sock.cmd("dump-views")?;
     let text = String::from_utf8_lossy(&raw);
@@ -401,7 +470,7 @@ fn dump(sock: &mut Sock) -> Result<Vec<Node>, String> {
     };
     let w = number_after("\"width\":");
     let h = number_after("\"height\":");
-    Ok(nodes_from_json(&raw)
+    Ok(nodes_with_windows(&raw)
         .into_iter()
         .filter(|n| {
             if n.visibility != "VISIBLE" || !n.shown {
@@ -1085,8 +1154,15 @@ impl Runner {
         display_size(&mut self.sock)
     }
 
+    /// Press and hold at (x, y) for Maestro's default long-press duration.
+    fn hold(&mut self, x: i32, y: i32) -> Result<(), String> {
+        self.sock.cmd(&format!("input down {x} {y}"))?;
+        std::thread::sleep(Duration::from_millis(800));
+        self.sock.cmd(&format!("input up {x} {y}")).map(|_| ())
+    }
+
     fn find_in(&self, nodes: &[Node], target: &Target) -> Vec<usize> {
-        nodes
+        let mut hits: Vec<usize> = nodes
             .iter()
             .enumerate()
             .filter(|(_, n)| match &target.spec {
@@ -1098,7 +1174,11 @@ impl Runner {
                 _ => false,
             })
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        // Front-most window first: a pop-up that is animating out must not shadow the dialog
+        // that replaced it. Stable, so document order still decides inside one window.
+        hits.sort_by(|a, b| nodes[*b].window.cmp(&nodes[*a].window));
+        hits
     }
 
     fn matches(&mut self, target: &Target) -> Result<(Vec<Node>, Vec<usize>), String> {
@@ -1318,9 +1398,12 @@ impl Runner {
                 };
                 match cmd {
                     "longPressOn" => {
-                        self.sock.cmd(&format!("input down {x} {y}"))?;
-                        std::thread::sleep(Duration::from_millis(800));
-                        self.sock.cmd(&format!("input up {x} {y}"))?;
+                        // droidsim drops a held touch when the window under it changes (a dialog
+                        // closing right before). Settle and press once more on a stable screen.
+                        if let Err(first) = self.hold(x, y) {
+                            settle(&mut self.sock, 1_200);
+                            self.hold(x, y).map_err(|e| format!("{first}; retry: {e}"))?;
+                        }
                     }
                     "doubleTapOn" => {
                         self.sock.tap(x, y)?;
