@@ -1,0 +1,13 @@
+[package]
+name = "sensei"
+version = "0.1.0"
+edition = "2021"
+description = "Maestro-style YAML UI-test runner for droidsim (apksim), driven over its control socket"
+repository = "https://github.com/Gvetri/Sensei"
+readme = "README.md"
+
+[[bin]]
+name = "sensei"
+path = "src/main.rs"
+
+[dependencies]

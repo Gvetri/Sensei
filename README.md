@@ -1,0 +1,103 @@
+# Sensei
+
+A UI-test runner for **droidsim** (the `apksim` runtime inside Google's `android` CLI).
+
+Sensei reads Maestro-style YAML and executes it by talking to droidsim's control socket
+directly. It is **not** Maestro: there is no instrumentation, no emulator, and no per-action
+process spawn.
+
+```
+Maestro YAML  ->  Sensei  ->  droidsim control socket  ->  app
+```
+
+## Why
+
+On the same 10-flow Compose suite, same assertions, same APK:
+
+| Engine | Device | Result | Time |
+|---|---|---|---|
+| Sensei | droidsim | 10/10 | **10.4 s** |
+| Maestro | emulator (KVM) | 10/10 | **59 s** |
+
+That is **82% less time** (5.7×). Most of the gap is not the runner: a `ctl` call costs ~350 ms
+when it goes through the `android` CLI, and ~2 ms over the socket. Sensei connects once and
+keeps the connection open.
+
+Per-flow cost is roughly 0.9–1.4 s including a clean app start.
+
+## Requirements
+
+- `android` CLI with the `apksim` preview enabled (`ANDROID_CLI_APKSIM=1`)
+- an **x86_64 or universal** APK (droidsim runs host code; arm64-only APKs are rejected)
+- Linux x86_64 or macOS arm64 (whatever droidsim supports)
+
+## Build
+
+```bash
+cargo build --release      # no external crates
+```
+
+## Use
+
+```bash
+export SENSEI_APK=/path/to/app-debug.apk
+
+sensei run flows/01-smoke.yaml --fresh
+sensei suite flows/ --fresh --json report.json
+sensei suite flows/ --fresh --repeat 3          # reports FLAKY, never a silent retry
+sensei run flows/01-smoke.yaml --instance my-case --record frames/
+sensei dump <instance>                          # nodes currently on screen (debug)
+```
+
+Exit codes: `0` all passed, `1` a flow failed, `2` usage/startup error.
+
+Flags: `--apk`, `--instance`, `--fresh`, `--timeout MS`, `--repeat N`, `--json OUT`,
+`--shots DIR`, `--record DIR`.
+
+`--repeat N` prints a flake verdict (`FLAKY 3/5 runs passed`) and exits non-zero. A retried
+pass is never reported as a pass.
+
+## How it works
+
+droidsim exposes a line protocol on `~/.apksim/run/<instance>/control.sock`:
+
+```
+send  "dump-views\n"
+recv  "OK 33748\n" + exactly 33748 bytes of JSON
+```
+
+Measured on one connection: `ping` 0.04 ms, `dump-views` (46 KB) ~2 ms, `input tap` ~1.4 ms.
+That is why Sensei does not shell out per action.
+
+Liveness is proven with `dump-views`, not `ping`: `ping` answers from a dying launcher that no
+longer has an app process.
+
+## YAML compatibility
+
+Files stay Maestro-shaped (`appId`, `---`, step list). Supported today: `launchApp` (+clearState),
+`assertVisible`, `assertNotVisible`, `extendedWaitUntil`, `tapOn` (text/id), `longPressOn`,
+`doubleTapOn`, `inputText`, `eraseText`, `pressKey`, `back`, `swipe` (percent or pixel points),
+`scroll`, `scrollUntilVisible`, `takeScreenshot`, `waitForAnimationToEnd`, `stopApp`.
+
+Matching follows Maestro: patterns are **full-match** with `.*` wildcards, not substrings.
+`.*Big Buck Bunny.*` matches, `LIBRARY` does not match `LIBRARY · 3 BOOKS`.
+
+Not supported (keep those flows on Maestro): `runFlow`, `runScript`, `evalScript`, `assertTrue`,
+`repeat`, `retry`, clipboard, location, orientation, dark mode, airplane mode, permissions,
+screen recording, AI assertions.
+
+## Limits (droidsim)
+
+- a swipe or screenshot on an `androidx.pdf`-style surface can terminate the engine;
+- opening a system file picker (upload intent) terminates the engine;
+- no Play Services, camera, bluetooth, telephony, system UI, or multi-app flows;
+- one app per instance; no launcher, no notifications;
+- instrumentation does not work, so Maestro itself cannot run here.
+
+These are the cases for a Maestro fallback: same YAML, second backend.
+
+## Status
+
+Pilot quality. The engine is feature-complete for the supported subset and was validated on a
+10-flow suite against a real app. See [GUIDE.md](GUIDE.md) for the agent migration guide and
+the full command matrix.
