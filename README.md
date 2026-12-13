@@ -25,6 +25,13 @@ keeps the connection open.
 
 Per-flow cost is roughly 0.9–1.4 s including a clean app start.
 
+## See the difference
+
+[![Sensei vs Maestro](docs/sensei-vs-maestro.png)](docs/sensei-vs-maestro.mp4)
+
+Same 10 flows, same assertions, real time: Sensei finishes in **10.4 s** (left pane goes
+**DONE**) while Maestro keeps running to 59 s.
+
 ## Requirements
 
 - `android` CLI with the `apksim` preview enabled (`ANDROID_CLI_APKSIM=1`)
