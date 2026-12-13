@@ -1174,6 +1174,9 @@ impl Runner {
             _ => return Err("malformed step".into()),
         };
         match cmd {
+            // droidsim runs one app inside one instance and `am force-stop` tears the instance
+            // down, so a mid-flow relaunch needs a full instance restart (stop, spawn, reconnect).
+            // That is not implemented yet; the flows that relaunch are listed in the lane notes.
             "launchApp" | "stopApp" | "killApp" => Ok("lifecycle handled by sensei".into()),
             "assertVisible" | "assertNotVisible" => {
                 let node = arg.ok_or("assert needs a selector")?;
@@ -1378,7 +1381,9 @@ impl Runner {
                     let (y1, y2) = if dir == "DOWN" { (h * 7 / 10, h * 3 / 10) } else { (h * 3 / 10, h * 7 / 10) };
                     self.sock.swipe(w / 2, y1, w / 2, y2, 320)?;
                     attempts += 1;
-                    std::thread::sleep(Duration::from_millis(60));
+                    // A swipe keeps flinging after the gesture ends. Returning while the list still
+                    // moves hands the next step stale bounds, so wait for two identical frames.
+                    settle(&mut self.sock, 1500);
                 }
             }
             "waitForAnimationToEnd" => {
@@ -1470,16 +1475,19 @@ impl Runner {
 }
 
 
-/// Wait until the screen stops changing, the way Maestro waits for UI idle before
-/// a step. Bounded so a permanently animating screen still proceeds.
+/// Wait until two consecutive dumps agree, bounds included, or the budget runs out.
+///
+/// A list keeps flinging after a swipe, so a step that reads bounds immediately after a scroll
+/// gets stale coordinates. Comparing full frames (not just text) is what makes a scroll-then-tap
+/// sequence land on the control the flow asked for.
 fn settle(sock: &mut Sock, max_ms: u64) {
     let start = Instant::now();
-    let mut prev: Vec<(String, String)> = Vec::new();
+    let mut prev: Vec<(String, String, Option<[i32; 4]>)> = Vec::new();
     while start.elapsed().as_millis() < max_ms as u128 {
         match dump(sock) {
             Ok(nodes) => {
-                let cur: Vec<(String, String)> =
-                    nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect();
+                let cur: Vec<(String, String, Option<[i32; 4]>)> =
+                    nodes.iter().map(|n| (n.text.clone(), n.id.clone(), n.bounds)).collect();
                 if !cur.is_empty() && cur == prev {
                     return;
                 }
