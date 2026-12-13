@@ -1352,6 +1352,7 @@ impl Runner {
                 let node = arg.ok_or("tap needs a selector")?;
                 let target = target_from(node, &ctx.env)?;
                 let index = target.index;
+                let mut popup_target = false;
                 let (x, y) = match &target.spec {
                     Spec::Point(x, y) => (*x, *y),
                     Spec::PointPct(px, py) => {
@@ -1396,6 +1397,7 @@ impl Runner {
                                     cx = b[0] + (((b[2] - b[0]) as f64) * px / 100.0) as i32;
                                     cy = b[1] + (((b[3] - b[1]) as f64) * py / 100.0) as i32;
                                 }
+                                popup_target = node.window > 0;
                                 break (cx, cy);
                             }
                             if start.elapsed().as_millis() as u64 > ctx.timeout {
@@ -1425,7 +1427,17 @@ impl Runner {
                         self.sock.tap(x, y)?;
                     }
                     _ => {
+                        // Tapping a row while a drop-down is still open only dismisses that menu;
+                        // the row never receives the tap. When the target sits in the main window
+                        // and a pop-up is open, tap again after the dismissal.
+                        let popup_open = dump(&mut self.sock)
+                            .map(|nodes| nodes.iter().any(|node| node.window > 0))
+                            .unwrap_or(false);
                         self.sock.tap(x, y)?;
+                        if popup_open && !popup_target {
+                            settle(&mut self.sock, 700);
+                            self.sock.tap(x, y)?;
+                        }
                     }
                 }
                 Ok(format!("{cmd} ({x},{y})"))
@@ -1482,9 +1494,27 @@ impl Runner {
                 Ok(format!("key {k}"))
             }
             "back" => {
-                // A dialog that is still closing eats the BACK press; wait for a stable frame.
+                // A dialog or drop-down that is still open eats the BACK press. Wait for a stable
+                // frame, and press once more when a pop-up was open and the screen did not change.
                 settle(&mut self.sock, 800);
+                // The scrim of a closing menu is not part of the view tree, so "stable" can be
+                // true while it still swallows touches; give it a fixed beat.
+                std::thread::sleep(Duration::from_millis(250));
+                let signature = |nodes: &[Node]| {
+                    nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect::<Vec<_>>()
+                };
+                let before = dump(&mut self.sock).ok();
+                let popup_open =
+                    before.as_ref().map(|n| n.iter().any(|node| node.window > 0)).unwrap_or(false);
                 self.sock.back()?;
+                if popup_open {
+                    settle(&mut self.sock, 700);
+                    if let (Some(before), Ok(after)) = (before, dump(&mut self.sock)) {
+                        if signature(&before) == signature(&after) {
+                            self.sock.back()?;
+                        }
+                    }
+                }
                 Ok("back".into())
             }
             "hideKeyboard" => Ok("hideKeyboard: no soft keyboard on droidsim".into()),
@@ -1571,14 +1601,20 @@ impl Runner {
                 // tap do NOT mean the screen settled. Wait for a change first, then for stability.
                 let mut prev: Vec<(String, String)> = Vec::new();
                 let mut stable = 0;
-                let mut changed = false;
+                let mut changed_at: Option<Instant> = None;
                 let start = Instant::now();
-                while (stable < 2 || !changed) && start.elapsed().as_millis() < 1_200 {
+                loop {
+                    let settled = changed_at
+                        .map(|t| stable >= 3 && t.elapsed().as_millis() >= 300)
+                        .unwrap_or(false);
+                    if settled || start.elapsed().as_millis() >= 1_500 {
+                        break;
+                    }
                     let nodes = dump(&mut self.sock)?;
                     let cur: Vec<(String, String)> =
                         nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect();
                     if cur != prev {
-                        changed = true;
+                        changed_at = Some(Instant::now());
                         stable = 0;
                     } else {
                         stable += 1;
@@ -1586,7 +1622,10 @@ impl Runner {
                     prev = cur;
                     std::thread::sleep(Duration::from_millis(16));
                 }
-                Ok(if changed { "stable".into() } else { "stable (no change seen)".into() })
+                Ok(match changed_at {
+                    Some(_) => "stable".into(),
+                    None => "stable (no change seen)".into(),
+                })
             }
             "takeScreenshot" => {
                 let name = arg.and_then(|v| v.as_str()).unwrap_or("shot").to_string();
