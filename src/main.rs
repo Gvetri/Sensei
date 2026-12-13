@@ -98,7 +98,21 @@ impl Sock {
         self.cmd("back").map(|_| ())
     }
     fn swipe(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, ms: u32) -> Result<(), String> {
-        self.cmd(&format!("input swipe {x1} {y1} {x2} {y2} {ms}")).map(|_| ())
+        // droidsim's `input swipe` emits no intermediate move events, so Compose never sees a
+        // drag: pull-to-refresh and list scrolling both ignore it. Emit the gesture by hand, with
+        // a step cadence that matches what a real finger produces (~70 ms per move); a finer
+        // cadence is swallowed by the nested-scroll chain.
+        let steps = ((ms as i64 / 70).clamp(6, 16)) as i32;
+        let gap = (ms / steps as u32).max(20);
+        self.cmd(&format!("input down {x1} {y1}"))?;
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            let x = x1 + ((x2 - x1) as f64 * t) as i32;
+            let y = y1 + ((y2 - y1) as f64 * t) as i32;
+            std::thread::sleep(Duration::from_millis(gap as u64));
+            self.cmd(&format!("input move {x} {y}"))?;
+        }
+        self.cmd(&format!("input up {x2} {y2}")).map(|_| ())
     }
     fn quit(&mut self) -> Result<(), String> {
         self.cmd("quit").map(|_| ())
@@ -1448,6 +1462,8 @@ impl Runner {
                 Ok(format!("key {k}"))
             }
             "back" => {
+                // A dialog that is still closing eats the BACK press; wait for a stable frame.
+                settle(&mut self.sock, 800);
                 self.sock.back()?;
                 Ok("back".into())
             }
@@ -1472,6 +1488,7 @@ impl Runner {
                         "LEFT" => (sx - w / 3, sy),
                         _ => (sx + w / 3, sy),
                     };
+                    settle(&mut self.sock, 1_000);
                     self.sock.swipe(sx, sy, ex, ey, duration)?;
                     return Ok(format!("swiped from ({sx},{sy}) to ({ex},{ey})"));
                 }
@@ -1479,6 +1496,7 @@ impl Runner {
                 let end = node.get("end").and_then(|v| v.as_str()).map(|s| expand(s, &ctx.env));
                 let (x1, y1) = self.point_or_node(&Yaml::Scalar(start.unwrap_or("50%,70%".into())), &ctx.env)?;
                 let (x2, y2) = self.point_or_node(&Yaml::Scalar(end.unwrap_or("50%,30%".into())), &ctx.env)?;
+                settle(&mut self.sock, 1_000);
                 self.sock.swipe(x1, y1, x2, y2, duration)?;
                 Ok(format!("swiped ({x1},{y1})->({x2},{y2})"))
             }
@@ -1490,6 +1508,7 @@ impl Runner {
                     .to_uppercase();
                 let (w, h) = self.display();
                 let (y1, y2) = if dir == "DOWN" { (h * 7 / 10, h * 3 / 10) } else { (h * 3 / 10, h * 7 / 10) };
+                settle(&mut self.sock, 1_000);
                 self.sock.swipe(w / 2, y1, w / 2, y2, 350)?;
                 Ok(format!("scrolled {dir}"))
             }
