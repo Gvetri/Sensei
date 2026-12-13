@@ -120,6 +120,7 @@ impl Sock {
 #[derive(Clone, Default)]
 struct Node {
     text: String,
+    desc: String,
     id: String,
     class: String,
     bounds: Option<[i32; 4]>,
@@ -275,6 +276,7 @@ impl<'a> Json<'a> {
             match key.as_str() {
                 "text" => n.text = self.string(),
                 "class" => n.class = self.string(),
+                "desc" => n.desc = self.string(),
                 "id" => n.id = self.string(),
                 "resourceId" => {
                     let v = self.string();
@@ -708,9 +710,7 @@ fn split_kv(s: &str) -> Option<(String, String)> {
 
 fn unquote(s: &str) -> String {
     let t = s.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
-    {
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
         let inner = &t[1..t.len() - 1];
         let mut out = String::new();
         let mut chars = inner.chars();
@@ -727,6 +727,10 @@ fn unquote(s: &str) -> String {
             }
         }
         return out;
+    }
+    // YAML single quotes are literal: only '' is an escape
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        return t[1..t.len() - 1].replace("''", "'");
     }
     t.to_string()
 }
@@ -1039,7 +1043,10 @@ impl Runner {
             .iter()
             .enumerate()
             .filter(|(_, n)| match &target.spec {
-                Spec::Text(p) => !n.text.is_empty() && matches_text(&n.text, p),
+                Spec::Text(p) => {
+                    (!n.text.is_empty() && matches_text(&n.text, p))
+                        || (!n.desc.is_empty() && matches_text(&n.desc, p))
+                }
                 Spec::Id(id) => !n.id.is_empty() && (n.id == *id || n.id.ends_with(&format!("/{id}"))),
                 _ => false,
             })
@@ -1193,7 +1200,7 @@ impl Runner {
                                 let mut cy = (b[1] + b[3]) / 2;
                                 // a label used as a tap target: aim at the editable field
                                 // that contains it, otherwise focus never moves
-                                if !node.class.ends_with("EditText") {
+                                if !node.class.ends_with("EditText") && !node.clickable {
                                     if let Some(f) = nodes.iter().find(|n| {
                                         n.class.ends_with("EditText")
                                             && n.bounds.map(|fb| {
@@ -1209,7 +1216,12 @@ impl Runner {
                                 break (cx, cy);
                             }
                             if start.elapsed().as_millis() as u64 > ctx.timeout {
-                                return Err(format!("{} not found", target.describe()));
+                                let labels: Vec<String> = nodes
+                                    .iter()
+                                    .filter(|n| !n.text.is_empty() || !n.desc.is_empty())
+                                    .map(|n| format!("{:?}{}", n.text, if n.desc.is_empty() { String::new() } else { format!(" desc={:?}", n.desc) }))
+                                    .collect();
+                                return Err(format!("{} not found; screen={:?}", target.describe(), labels));
                             }
                             std::thread::sleep(POLL);
                         }
