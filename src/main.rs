@@ -1161,8 +1161,9 @@ struct Ctx {
 
 struct Runner {
     sock: Sock,
-    /// True when the last command that matched a target saw a pop-up window. BACK then has a
-    /// menu to dismiss, which is a different job from leaving the screen.
+    /// True when the last command that matched a target saw a pop-up window. Recorded for the
+    /// debug trace only: it is not a reliable signal for BACK, because a menu can be gone by the
+    /// time the press happens and a later BACK may legitimately leave the screen.
     popup_seen_last_match: bool,
 }
 
@@ -1539,12 +1540,6 @@ impl Runner {
                         "back: dump_ok={} nodes={count} popup_open={popup_open} had_popup_before={had_popup_after_tap}",
                         before.is_some()
                     );
-                }
-                if !popup_open && had_popup_after_tap {
-                    // The tap before this one opened a menu that has since closed on its own.
-                    // The flow pressed BACK to dismiss it, and it is already gone: pressing again
-                    // would leave the Session instead.
-                    return Ok("back: the menu had closed itself, nothing to dismiss".into());
                 }
                 self.sock.back()?;
                 if popup_open {
