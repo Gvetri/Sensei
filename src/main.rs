@@ -1394,8 +1394,18 @@ impl Runner {
                 let start = Instant::now();
                 let mut attempts = 0;
                 loop {
-                    if !self.find_target(&target)?.is_empty() {
-                        return Ok(format!("visible after {attempts} scrolls"));
+                    let (nodes, hits) = self.matches(&target)?;
+                    if let Some(i) = hits.first() {
+                        let (_, h) = self.display();
+                        // A row that is only half on screen has its centre outside the viewport,
+                        // so the following tap lands on whatever sits at the clipped edge.
+                        let fully_visible = nodes[*i]
+                            .bounds
+                            .map(|b| b[1] >= 0 && b[3] <= h)
+                            .unwrap_or(false);
+                        if fully_visible {
+                            return Ok(format!("visible after {attempts} scrolls"));
+                        }
                     }
                     if start.elapsed().as_millis() as u64 > timeout {
                         return Err(format!("{} not visible after {attempts} scrolls", target.describe()));
