@@ -757,7 +757,7 @@ fn matches_text(text: &str, pattern: &str) -> bool {
     let mut parser = ReParser::new(&lower_pat);
     let re = parser.parse();
     let chars: Vec<char> = lower_txt.chars().collect();
-    re_match(&re, &chars, 0).iter().any(|p| *p == chars.len())
+    re_match(&re, &chars, 0).contains(&chars.len())
 }
 
 // ---------------- flow model (YAML subset) ----------------
@@ -1754,16 +1754,13 @@ fn settle(sock: &mut Sock, max_ms: u64) {
     let start = Instant::now();
     let mut prev: Vec<(String, String, Option<[i32; 4]>)> = Vec::new();
     while start.elapsed().as_millis() < max_ms as u128 {
-        match dump(sock) {
-            Ok(nodes) => {
-                let cur: Vec<(String, String, Option<[i32; 4]>)> =
-                    nodes.iter().map(|n| (n.text.clone(), n.id.clone(), n.bounds)).collect();
-                if !cur.is_empty() && cur == prev {
-                    return;
-                }
-                prev = cur;
+        if let Ok(nodes) = dump(sock) {
+            let cur: Vec<(String, String, Option<[i32; 4]>)> =
+                nodes.iter().map(|n| (n.text.clone(), n.id.clone(), n.bounds)).collect();
+            if !cur.is_empty() && cur == prev {
+                return;
             }
-            Err(_) => {}
+            prev = cur;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
