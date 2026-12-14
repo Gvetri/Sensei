@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in sensei does not do what the docs say it does.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste tokens, API keys or private app names. A flow file is enough.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Smallest flow file and command
+      description: Paste the flow YAML and the exact sensei command.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: sensei version
+      description: Output of `sensei --version`, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Host and sim version
+      description: OS, and the droidsim/apksim build you run against.
+    validations:
+      required: false
