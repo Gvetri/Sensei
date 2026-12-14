@@ -30,10 +30,15 @@ struct Sock {
 
 impl Sock {
     fn connect(path: &Path) -> Result<Self, String> {
-        let stream = UnixStream::connect(path)
-            .map_err(|e| format!("connect {}: {e}", path.display()))?;
+        let stream =
+            UnixStream::connect(path).map_err(|e| format!("connect {}: {e}", path.display()))?;
         stream.set_read_timeout(Some(Duration::from_secs(60))).ok();
-        Ok(Sock { stream, buf: Vec::new(), calls: 0, path: path.to_path_buf() })
+        Ok(Sock {
+            stream,
+            buf: Vec::new(),
+            calls: 0,
+            path: path.to_path_buf(),
+        })
     }
 
     fn read_line(&mut self) -> Result<String, String> {
@@ -43,7 +48,10 @@ impl Sock {
                 return Ok(String::from_utf8_lossy(&line[..line.len() - 1]).into_owned());
             }
             let mut chunk = [0u8; 65536];
-            let n = self.stream.read(&mut chunk).map_err(|e| format!("read: {e}"))?;
+            let n = self
+                .stream
+                .read(&mut chunk)
+                .map_err(|e| format!("read: {e}"))?;
             if n == 0 {
                 return Err("socket closed".into());
             }
@@ -67,7 +75,10 @@ impl Sock {
             .ok_or_else(|| format!("bad header: {head}"))?;
         while self.buf.len() < n {
             let mut chunk = [0u8; 65536];
-            let got = self.stream.read(&mut chunk).map_err(|e| format!("read: {e}"))?;
+            let got = self
+                .stream
+                .read(&mut chunk)
+                .map_err(|e| format!("read: {e}"))?;
             if got == 0 {
                 break;
             }
@@ -123,7 +134,8 @@ impl Sock {
             Ok(p) => p,
             Err(first) => {
                 self.reconnect()?;
-                self.cmd("screenshot").map_err(|e| format!("{first}; retry: {e}"))?
+                self.cmd("screenshot")
+                    .map_err(|e| format!("{first}; retry: {e}"))?
             }
         };
         fs::write(path, png).map_err(|e| format!("write {path}: {e}"))
@@ -155,7 +167,11 @@ struct Json<'a> {
 
 impl<'a> Json<'a> {
     fn new(b: &'a [u8]) -> Self {
-        Json { b, i: 0, trace: env::var("SENSEI_TRACE").is_ok() }
+        Json {
+            b,
+            i: 0,
+            trace: env::var("SENSEI_TRACE").is_ok(),
+        }
     }
     fn ws(&mut self) {
         while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\n' | b'\r' | b'\t') {
@@ -211,7 +227,10 @@ impl<'a> Json<'a> {
                 self.i += 1;
             }
         }
-        std::str::from_utf8(&self.b[start..self.i]).unwrap_or("0").parse().unwrap_or(0)
+        std::str::from_utf8(&self.b[start..self.i])
+            .unwrap_or("0")
+            .parse()
+            .unwrap_or(0)
     }
     fn skip(&mut self) {
         self.ws();
@@ -257,7 +276,11 @@ impl<'a> Json<'a> {
     }
     fn object(&mut self, out: &mut Vec<Node>) {
         let child_start = out.len();
-        let mut n = Node { shown: true, enabled: true, ..Default::default() };
+        let mut n = Node {
+            shown: true,
+            enabled: true,
+            ..Default::default()
+        };
         self.ws();
         if self.i >= self.b.len() || self.b[self.i] != b'{' {
             self.skip();
@@ -478,7 +501,10 @@ fn dump(sock: &mut Sock) -> Result<Vec<Node>, String> {
     let number_after = |key: &str| -> i32 {
         text.split(key)
             .nth(1)
-            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()))
+            .and_then(|rest| {
+                rest.split(|c: char| !c.is_ascii_digit())
+                    .find(|s| !s.is_empty())
+            })
             .and_then(|s| s.parse().ok())
             .unwrap_or(0)
     };
@@ -504,10 +530,16 @@ fn display_size(sock: &mut Sock) -> (i32, i32) {
         let pick = |key: &str| -> Option<i32> {
             text.split(key)
                 .nth(1)
-                .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()))
+                .and_then(|rest| {
+                    rest.split(|c: char| !c.is_ascii_digit())
+                        .find(|s| !s.is_empty())
+                })
                 .and_then(|s| s.parse().ok())
         };
-        (pick("\"width\":").unwrap_or(1080), pick("\"height\":").unwrap_or(2400))
+        (
+            pick("\"width\":").unwrap_or(1080),
+            pick("\"height\":").unwrap_or(2400),
+        )
     } else {
         (1080, 2400)
     }
@@ -536,7 +568,10 @@ struct ReParser {
 
 impl ReParser {
     fn new(s: &str) -> Self {
-        ReParser { p: s.chars().collect(), i: 0 }
+        ReParser {
+            p: s.chars().collect(),
+            i: 0,
+        }
     }
     fn peek(&self) -> Option<char> {
         self.p.get(self.i).copied()
@@ -757,7 +792,7 @@ fn matches_text(text: &str, pattern: &str) -> bool {
     let mut parser = ReParser::new(&lower_pat);
     let re = parser.parse();
     let chars: Vec<char> = lower_txt.chars().collect();
-    re_match(&re, &chars, 0).iter().any(|p| *p == chars.len())
+    re_match(&re, &chars, 0).contains(&chars.len())
 }
 
 // ---------------- flow model (YAML subset) ----------------
@@ -992,7 +1027,11 @@ fn parse_flow(text: &str) -> Flow {
         _ => Vec::new(),
     };
     Flow {
-        app_id: head.get("appId").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        app_id: head
+            .get("appId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         steps,
     }
 }
@@ -1054,14 +1093,31 @@ fn relative_point(node: &Yaml, env: &HashMap<String, String>) -> Option<(f64, f6
 }
 
 fn target_from(node: &Yaml, env: &HashMap<String, String>) -> Result<Target, String> {
-    let index = node.get("index").and_then(|v| v.as_i64()).unwrap_or(0).max(0) as usize;
-    let below = node.get("below").and_then(|v| v.as_str()).map(|s| expand(s, env));
+    let index = node
+        .get("index")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0) as usize;
+    let below = node
+        .get("below")
+        .and_then(|v| v.as_str())
+        .map(|s| expand(s, env));
     let rel = relative_point(node, env);
     if let Some(id) = node.get("id").and_then(|v| v.as_str()) {
-        return Ok(Target { spec: Spec::Id(expand(id, env)), below, index, rel });
+        return Ok(Target {
+            spec: Spec::Id(expand(id, env)),
+            below,
+            index,
+            rel,
+        });
     }
     if let Some(t) = node.get("text").and_then(|v| v.as_str()) {
-        return Ok(Target { spec: Spec::Text(expand(t, env)), below, index, rel });
+        return Ok(Target {
+            spec: Spec::Text(expand(t, env)),
+            below,
+            index,
+            rel,
+        });
     }
     if let Some(p) = node.get("point").and_then(|v| v.as_str()) {
         let p = expand(p, env);
@@ -1069,17 +1125,32 @@ fn target_from(node: &Yaml, env: &HashMap<String, String>) -> Result<Target, Str
             let (xs, ys) = (xs.trim(), ys.trim());
             if let (Some(xp), Some(yp)) = (xs.strip_suffix('%'), ys.strip_suffix('%')) {
                 if let (Ok(x), Ok(y)) = (xp.trim().parse::<f64>(), yp.trim().parse::<f64>()) {
-                    return Ok(Target { spec: Spec::PointPct(x, y), below, index, rel: None });
+                    return Ok(Target {
+                        spec: Spec::PointPct(x, y),
+                        below,
+                        index,
+                        rel: None,
+                    });
                 }
             }
             if let (Ok(x), Ok(y)) = (xs.parse::<i32>(), ys.parse::<i32>()) {
-                return Ok(Target { spec: Spec::Point(x, y), below, index, rel: None });
+                return Ok(Target {
+                    spec: Spec::Point(x, y),
+                    below,
+                    index,
+                    rel: None,
+                });
             }
         }
         return Err(format!("bad point {p:?}"));
     }
     match node {
-        Yaml::Scalar(s) => Ok(Target { spec: Spec::Text(expand(s, env)), below: None, index: 0, rel: None }),
+        Yaml::Scalar(s) => Ok(Target {
+            spec: Spec::Text(expand(s, env)),
+            below: None,
+            index: 0,
+            rel: None,
+        }),
         _ => Err("step needs a selector".into()),
     }
 }
@@ -1087,7 +1158,10 @@ fn target_from(node: &Yaml, env: &HashMap<String, String>) -> Result<Target, Str
 // ---------------- app lifecycle ----------------
 fn socket_path(instance: &str) -> PathBuf {
     let home = env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join(".apksim/run").join(instance).join("control.sock")
+    Path::new(&home)
+        .join(".apksim/run")
+        .join(instance)
+        .join("control.sock")
 }
 
 /// Remove the app's private storage so a `clearState: true` launch starts from nothing.
@@ -1131,11 +1205,22 @@ fn start_app(instance: &str, apk: &str, fresh: bool) -> Result<f64, String> {
     }
     let t0 = Instant::now();
     let mut cmd = Command::new("android");
-    cmd.args(["apksim", "--", apk, "--headless", "--instance", instance, "--timeout", "1800"]);
+    cmd.args([
+        "apksim",
+        "--",
+        apk,
+        "--headless",
+        "--instance",
+        instance,
+        "--timeout",
+        "1800",
+    ]);
     if fresh {
         cmd.arg("--fresh");
     }
-    cmd.env("ANDROID_CLI_APKSIM", "1").stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.env("ANDROID_CLI_APKSIM", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     cmd.spawn().map_err(|e| format!("spawn app: {e}"))?;
     while t0.elapsed().as_secs() < 90 {
         if alive(instance) {
@@ -1188,7 +1273,9 @@ impl Runner {
                     (!n.text.is_empty() && matches_text(&n.text, p))
                         || (!n.desc.is_empty() && matches_text(&n.desc, p))
                 }
-                Spec::Id(id) => !n.id.is_empty() && (n.id == *id || n.id.ends_with(&format!("/{id}"))),
+                Spec::Id(id) => {
+                    !n.id.is_empty() && (n.id == *id || n.id.ends_with(&format!("/{id}")))
+                }
                 _ => false,
             })
             .map(|(i, _)| i)
@@ -1204,8 +1291,15 @@ impl Runner {
         self.popup_seen_last_match = nodes.iter().any(|node| node.window > 0);
         let anchor = match &target.below {
             Some(b) => {
-                let at = Target { spec: Spec::Text(b.clone()), below: None, index: 0, rel: None };
-                self.find_in(&nodes, &at).first().and_then(|i| nodes[*i].bounds)
+                let at = Target {
+                    spec: Spec::Text(b.clone()),
+                    below: None,
+                    index: 0,
+                    rel: None,
+                };
+                self.find_in(&nodes, &at)
+                    .first()
+                    .and_then(|i| nodes[*i].bounds)
             }
             None => None,
         };
@@ -1220,7 +1314,12 @@ impl Runner {
         Ok(self.matches(target)?.1)
     }
 
-    fn wait_target(&mut self, target: &Target, present: bool, timeout_ms: u64) -> Result<u64, String> {
+    fn wait_target(
+        &mut self,
+        target: &Target,
+        present: bool,
+        timeout_ms: u64,
+    ) -> Result<u64, String> {
         let start = Instant::now();
         loop {
             let hits = self.find_target(target)?;
@@ -1238,7 +1337,11 @@ impl Runner {
                 return Err(format!(
                     "{} {} after {timeout_ms} ms; screen={seen:?}",
                     target.describe(),
-                    if present { "not found" } else { "still visible" }
+                    if present {
+                        "not found"
+                    } else {
+                        "still visible"
+                    }
                 ));
             }
             std::thread::sleep(POLL);
@@ -1258,7 +1361,11 @@ impl Runner {
         Err("condition needs visible/notVisible".into())
     }
 
-    fn point_or_node(&mut self, node: &Yaml, env: &HashMap<String, String>) -> Result<(i32, i32), String> {
+    fn point_or_node(
+        &mut self,
+        node: &Yaml,
+        env: &HashMap<String, String>,
+    ) -> Result<(i32, i32), String> {
         if let Some(s) = node.as_str() {
             let s = expand(s, env);
             if let Some((xs, ys)) = s.split_once(',') {
@@ -1298,7 +1405,9 @@ impl Runner {
                 expanded = expand(s, &ctx.env);
                 (expanded.as_str(), None)
             }
-            Yaml::Map(entries) if entries.len() == 1 => (entries[0].0.as_str(), Some(&entries[0].1)),
+            Yaml::Map(entries) if entries.len() == 1 => {
+                (entries[0].0.as_str(), Some(&entries[0].1))
+            }
             _ => return Err("malformed step".into()),
         };
         let had_popup_after_tap = self.popup_seen_last_match;
@@ -1337,11 +1446,17 @@ impl Runner {
                 let target = target_from(node, &ctx.env)?;
                 let present = cmd == "assertVisible";
                 let ms = self.wait_target(&target, present, ctx.timeout)?;
-                Ok(format!("{} in {ms} ms", if present { "found" } else { "absent" }))
+                Ok(format!(
+                    "{} in {ms} ms",
+                    if present { "found" } else { "absent" }
+                ))
             }
             "extendedWaitUntil" => {
                 let node = arg.ok_or("extendedWaitUntil needs a body")?;
-                let timeout = node.get("timeout").and_then(|v| v.as_i64()).unwrap_or(ctx.timeout as i64) as u64;
+                let timeout = node
+                    .get("timeout")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(ctx.timeout as i64) as u64;
                 if let Some(v) = node.get("visible") {
                     let t = target_from(v, &ctx.env)?;
                     let ms = self.wait_target(&t, true, timeout)?;
@@ -1363,7 +1478,10 @@ impl Runner {
                     Spec::Point(x, y) => (*x, *y),
                     Spec::PointPct(px, py) => {
                         let (w, h) = self.display();
-                        ((w as f64 * px / 100.0) as i32, (h as f64 * py / 100.0) as i32)
+                        (
+                            (w as f64 * px / 100.0) as i32,
+                            (h as f64 * py / 100.0) as i32,
+                        )
                     }
                     _ => {
                         let start = Instant::now();
@@ -1389,9 +1507,14 @@ impl Runner {
                                 if !node.class.ends_with("EditText") && !node.clickable {
                                     if let Some(f) = nodes.iter().find(|n| {
                                         n.class.ends_with("EditText")
-                                            && n.bounds.map(|fb| {
-                                                cx >= fb[0] && cx <= fb[2] && cy >= fb[1] && cy <= fb[3]
-                                            }).unwrap_or(false)
+                                            && n.bounds
+                                                .map(|fb| {
+                                                    cx >= fb[0]
+                                                        && cx <= fb[2]
+                                                        && cy >= fb[1]
+                                                        && cy <= fb[3]
+                                                })
+                                                .unwrap_or(false)
                                     }) {
                                         if let Some(fb) = f.bounds {
                                             cx = (fb[0] + fb[2]) / 2;
@@ -1410,9 +1533,23 @@ impl Runner {
                                 let labels: Vec<String> = nodes
                                     .iter()
                                     .filter(|n| !n.text.is_empty() || !n.desc.is_empty())
-                                    .map(|n| format!("{:?}{}", n.text, if n.desc.is_empty() { String::new() } else { format!(" desc={:?}", n.desc) }))
+                                    .map(|n| {
+                                        format!(
+                                            "{:?}{}",
+                                            n.text,
+                                            if n.desc.is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(" desc={:?}", n.desc)
+                                            }
+                                        )
+                                    })
                                     .collect();
-                                return Err(format!("{} not found; screen={:?}", target.describe(), labels));
+                                return Err(format!(
+                                    "{} not found; screen={:?}",
+                                    target.describe(),
+                                    labels
+                                ));
                             }
                             std::thread::sleep(POLL);
                         }
@@ -1424,7 +1561,8 @@ impl Runner {
                         // closing right before). Settle and press once more on a stable screen.
                         if let Err(first) = self.hold(x, y) {
                             settle(&mut self.sock, 1_200);
-                            self.hold(x, y).map_err(|e| format!("{first}; retry: {e}"))?;
+                            self.hold(x, y)
+                                .map_err(|e| format!("{first}; retry: {e}"))?;
                         }
                     }
                     "doubleTapOn" => {
@@ -1475,7 +1613,11 @@ impl Runner {
                 // a tap focuses a field on the next frame; texting before that lands in
                 // nothing (droidsim commits to DecorView with no editor). Wait for focus, and if
                 // the field never takes it, tap the single editable field and try again.
-                let focused = |nodes: &[Node]| nodes.iter().any(|n| n.class.ends_with("EditText") && n.focused);
+                let focused = |nodes: &[Node]| {
+                    nodes
+                        .iter()
+                        .any(|n| n.class.ends_with("EditText") && n.focused)
+                };
                 let mut ready = false;
                 let deadline = Instant::now() + std::time::Duration::from_millis(2000);
                 loop {
@@ -1516,7 +1658,10 @@ impl Runner {
                 Ok(format!("erased up to {n}"))
             }
             "pressKey" => {
-                let k = arg.and_then(|v| v.as_str()).map(|s| expand(s, &ctx.env)).unwrap_or_default();
+                let k = arg
+                    .and_then(|v| v.as_str())
+                    .map(|s| expand(s, &ctx.env))
+                    .unwrap_or_default();
                 self.sock.key(&k)?;
                 Ok(format!("key {k}"))
             }
@@ -1529,11 +1674,16 @@ impl Runner {
                 // and an open sheet closes itself before the press, so the press navigates.
                 std::thread::sleep(Duration::from_millis(80));
                 let signature = |nodes: &[Node]| {
-                    nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect::<Vec<_>>()
+                    nodes
+                        .iter()
+                        .map(|n| (n.text.clone(), n.id.clone()))
+                        .collect::<Vec<_>>()
                 };
                 let before = dump(&mut self.sock).ok();
-                let popup_open =
-                    before.as_ref().map(|n| n.iter().any(|node| node.window > 0)).unwrap_or(false);
+                let popup_open = before
+                    .as_ref()
+                    .map(|n| n.iter().any(|node| node.window > 0))
+                    .unwrap_or(false);
                 if std::env::var("SENSEI_DEBUG_BACK").is_ok() {
                     let count = before.as_ref().map(|n| n.len()).unwrap_or(0);
                     eprintln!(
@@ -1554,10 +1704,14 @@ impl Runner {
             }
             "hideKeyboard" => Ok("hideKeyboard: no soft keyboard on droidsim".into()),
             "openLink" => {
-                let url = arg.and_then(|v| v.as_str()).map(|s| expand(s, &ctx.env)).unwrap_or_default();
+                let url = arg
+                    .and_then(|v| v.as_str())
+                    .map(|s| expand(s, &ctx.env))
+                    .unwrap_or_default();
                 // droidsim's control socket has its own `am`; shelling out to the `android` CLI
                 // passes `-- am start …` as apksim arguments and exits with a usage error.
-                self.sock.cmd(&format!("am start -a android.intent.action.VIEW -d {url}"))?;
+                self.sock
+                    .cmd(&format!("am start -a android.intent.action.VIEW -d {url}"))?;
                 Ok(format!("opened {url}"))
             }
             "swipe" => {
@@ -1565,7 +1719,11 @@ impl Runner {
                 let duration = node.get("duration").and_then(|v| v.as_i64()).unwrap_or(400) as u32;
                 if let Some(from) = node.get("from") {
                     let (sx, sy) = self.point_or_node(from, &ctx.env)?;
-                    let dir = node.get("direction").and_then(|v| v.as_str()).unwrap_or("UP").to_uppercase();
+                    let dir = node
+                        .get("direction")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("UP")
+                        .to_uppercase();
                     let (w, h) = self.display();
                     let (ex, ey) = match dir.as_str() {
                         "UP" => (sx, sy - h / 3),
@@ -1577,10 +1735,18 @@ impl Runner {
                     self.sock.swipe(sx, sy, ex, ey, duration)?;
                     return Ok(format!("swiped from ({sx},{sy}) to ({ex},{ey})"));
                 }
-                let start = node.get("start").and_then(|v| v.as_str()).map(|s| expand(s, &ctx.env));
-                let end = node.get("end").and_then(|v| v.as_str()).map(|s| expand(s, &ctx.env));
-                let (x1, y1) = self.point_or_node(&Yaml::Scalar(start.unwrap_or("50%,70%".into())), &ctx.env)?;
-                let (x2, y2) = self.point_or_node(&Yaml::Scalar(end.unwrap_or("50%,30%".into())), &ctx.env)?;
+                let start = node
+                    .get("start")
+                    .and_then(|v| v.as_str())
+                    .map(|s| expand(s, &ctx.env));
+                let end = node
+                    .get("end")
+                    .and_then(|v| v.as_str())
+                    .map(|s| expand(s, &ctx.env));
+                let (x1, y1) =
+                    self.point_or_node(&Yaml::Scalar(start.unwrap_or("50%,70%".into())), &ctx.env)?;
+                let (x2, y2) =
+                    self.point_or_node(&Yaml::Scalar(end.unwrap_or("50%,30%".into())), &ctx.env)?;
                 settle(&mut self.sock, 1_000);
                 self.sock.swipe(x1, y1, x2, y2, duration)?;
                 Ok(format!("swiped ({x1},{y1})->({x2},{y2})"))
@@ -1592,17 +1758,30 @@ impl Runner {
                     .unwrap_or("DOWN")
                     .to_uppercase();
                 let (w, h) = self.display();
-                let (y1, y2) = if dir == "DOWN" { (h * 7 / 10, h * 3 / 10) } else { (h * 3 / 10, h * 7 / 10) };
+                let (y1, y2) = if dir == "DOWN" {
+                    (h * 7 / 10, h * 3 / 10)
+                } else {
+                    (h * 3 / 10, h * 7 / 10)
+                };
                 settle(&mut self.sock, 1_000);
                 self.sock.swipe(w / 2, y1, w / 2, y2, 350)?;
                 Ok(format!("scrolled {dir}"))
             }
             "scrollUntilVisible" => {
                 let node = arg.ok_or("scrollUntilVisible needs a body")?;
-                let elem = node.get("element").ok_or("scrollUntilVisible needs element")?;
+                let elem = node
+                    .get("element")
+                    .ok_or("scrollUntilVisible needs element")?;
                 let target = target_from(elem, &ctx.env)?;
-                let dir = node.get("direction").and_then(|v| v.as_str()).unwrap_or("DOWN").to_uppercase();
-                let timeout = node.get("timeout").and_then(|v| v.as_i64()).unwrap_or(ctx.timeout as i64) as u64;
+                let dir = node
+                    .get("direction")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("DOWN")
+                    .to_uppercase();
+                let timeout = node
+                    .get("timeout")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(ctx.timeout as i64) as u64;
                 // A scroll that starts while a screen is still animating (a closing menu, a
                 // transition) moves the list from a stale position and the target is never found.
                 settle(&mut self.sock, 800);
@@ -1623,10 +1802,17 @@ impl Runner {
                         }
                     }
                     if start.elapsed().as_millis() as u64 > timeout {
-                        return Err(format!("{} not visible after {attempts} scrolls", target.describe()));
+                        return Err(format!(
+                            "{} not visible after {attempts} scrolls",
+                            target.describe()
+                        ));
                     }
                     let (w, h) = self.display();
-                    let (y1, y2) = if dir == "DOWN" { (h * 7 / 10, h * 3 / 10) } else { (h * 3 / 10, h * 7 / 10) };
+                    let (y1, y2) = if dir == "DOWN" {
+                        (h * 7 / 10, h * 3 / 10)
+                    } else {
+                        (h * 3 / 10, h * 7 / 10)
+                    };
                     self.sock.swipe(w / 2, y1, w / 2, y2, 320)?;
                     attempts += 1;
                     // A swipe keeps flinging after the gesture ends. Returning while the list still
@@ -1649,8 +1835,10 @@ impl Runner {
                         break;
                     }
                     let nodes = dump(&mut self.sock)?;
-                    let cur: Vec<(String, String)> =
-                        nodes.iter().map(|n| (n.text.clone(), n.id.clone())).collect();
+                    let cur: Vec<(String, String)> = nodes
+                        .iter()
+                        .map(|n| (n.text.clone(), n.id.clone()))
+                        .collect();
                     if cur != prev {
                         changed_at = Some(Instant::now());
                         stable = 0;
@@ -1681,7 +1869,8 @@ impl Runner {
                 match node {
                     Yaml::Scalar(file) => {
                         let p = ctx.base.join(expand(file, &ctx.env));
-                        let text = fs::read_to_string(&p).map_err(|e| format!("runFlow {p:?}: {e}"))?;
+                        let text =
+                            fs::read_to_string(&p).map_err(|e| format!("runFlow {p:?}: {e}"))?;
                         let flow = parse_flow(&text);
                         let sub = Ctx {
                             base: p.parent().unwrap_or(Path::new(".")).to_path_buf(),
@@ -1703,7 +1892,10 @@ impl Runner {
                             }
                         }
                         if let Some(cmds) = node.get("commands").and_then(|v| v.as_seq()) {
-                            let sub = Ctx { depth: ctx.depth + 1, ..ctx.clone() };
+                            let sub = Ctx {
+                                depth: ctx.depth + 1,
+                                ..ctx.clone()
+                            };
                             self.run_steps(cmds, &sub)?;
                             return Ok("ran inline commands".into());
                         }
@@ -1714,7 +1906,11 @@ impl Runner {
             }
             "repeat" => {
                 let node = arg.ok_or("repeat needs a body")?;
-                let times = node.get("times").and_then(|v| v.as_i64()).unwrap_or(1).max(0);
+                let times = node
+                    .get("times")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(1)
+                    .max(0);
                 let cond = node.get("while");
                 let cmds = node.get("commands").and_then(|v| v.as_seq()).unwrap_or(&[]);
                 let mut ran = 0;
@@ -1724,7 +1920,10 @@ impl Runner {
                             break;
                         }
                     }
-                    let sub = Ctx { depth: ctx.depth + 1, ..ctx.clone() };
+                    let sub = Ctx {
+                        depth: ctx.depth + 1,
+                        ..ctx.clone()
+                    };
                     self.run_steps(cmds, &sub)?;
                     ran += 1;
                 }
@@ -1744,7 +1943,6 @@ impl Runner {
     }
 }
 
-
 /// Wait until two consecutive dumps agree, bounds included, or the budget runs out.
 ///
 /// A list keeps flinging after a swipe, so a step that reads bounds immediately after a scroll
@@ -1754,16 +1952,15 @@ fn settle(sock: &mut Sock, max_ms: u64) {
     let start = Instant::now();
     let mut prev: Vec<(String, String, Option<[i32; 4]>)> = Vec::new();
     while start.elapsed().as_millis() < max_ms as u128 {
-        match dump(sock) {
-            Ok(nodes) => {
-                let cur: Vec<(String, String, Option<[i32; 4]>)> =
-                    nodes.iter().map(|n| (n.text.clone(), n.id.clone(), n.bounds)).collect();
-                if !cur.is_empty() && cur == prev {
-                    return;
-                }
-                prev = cur;
+        if let Ok(nodes) = dump(sock) {
+            let cur: Vec<(String, String, Option<[i32; 4]>)> = nodes
+                .iter()
+                .map(|n| (n.text.clone(), n.id.clone(), n.bounds))
+                .collect();
+            if !cur.is_empty() && cur == prev {
+                return;
             }
-            Err(_) => {}
+            prev = cur;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -1790,7 +1987,9 @@ struct FlowResult {
 }
 
 fn json_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', " ")
 }
 
 impl FlowResult {
@@ -1801,7 +2000,11 @@ impl FlowResult {
             .map(|s| {
                 format!(
                     "{{\"n\":{},\"cmd\":\"{}\",\"ms\":{:.0},\"ok\":{},\"detail\":\"{}\"}}",
-                    s.n, json_escape(&s.cmd), s.ms, s.ok, json_escape(&s.detail)
+                    s.n,
+                    json_escape(&s.cmd),
+                    s.ms,
+                    s.ok,
+                    json_escape(&s.detail)
                 )
             })
             .collect();
@@ -1823,7 +2026,13 @@ impl FlowResult {
 
 fn sanitize(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect()
 }
 
@@ -1848,7 +2057,11 @@ fn run_flow(
     t_suite: Instant,
     env_extra: &HashMap<String, String>,
 ) -> FlowResult {
-    let flow_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let flow_name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
@@ -1894,7 +2107,10 @@ fn run_flow(
             return result;
         }
     };
-    let mut runner = Runner { sock, popup_seen_last_match: false };
+    let mut runner = Runner {
+        sock,
+        popup_seen_last_match: false,
+    };
     settle(&mut runner.sock, 5000);
 
     let mut env_map: HashMap<String, String> = env::vars().collect();
@@ -1922,13 +2138,29 @@ fn run_flow(
         match outcome {
             Ok(detail) => {
                 if !quiet {
-                    println!("   {:>2} ok  {:<22} {:>7.0} ms  {}", i + 1, step_name(step), ms, detail);
+                    println!(
+                        "   {:>2} ok  {:<22} {:>7.0} ms  {}",
+                        i + 1,
+                        step_name(step),
+                        ms,
+                        detail
+                    );
                 }
-                result.steps.push(StepResult { n: i + 1, cmd: step_name(step), ms, ok: true, detail });
+                result.steps.push(StepResult {
+                    n: i + 1,
+                    cmd: step_name(step),
+                    ms,
+                    ok: true,
+                    detail,
+                });
                 if let Some(dir) = &record {
                     let name = format!("{}-{:02}.png", sanitize(&result.flow), i + 1);
                     let path = dir.join(&name);
-                    if runner.sock.screenshot(path.to_string_lossy().as_ref()).is_ok() {
+                    if runner
+                        .sock
+                        .screenshot(path.to_string_lossy().as_ref())
+                        .is_ok()
+                    {
                         let line = format!(
                             "{{\"t\":{},\"file\":\"{}\",\"flow\":\"{}\",\"step\":{},\"cmd\":\"{}\"}}\n",
                             t_suite.elapsed().as_millis(),
@@ -1937,8 +2169,10 @@ fn run_flow(
                             i + 1,
                             json_escape(&step_name(step))
                         );
-                        if let Ok(mut f) =
-                            fs::OpenOptions::new().create(true).append(true).open(dir.join("frames.jsonl"))
+                        if let Ok(mut f) = fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(dir.join("frames.jsonl"))
                         {
                             let _ = f.write_all(line.as_bytes());
                         }
@@ -1946,11 +2180,23 @@ fn run_flow(
                 }
             }
             Err(e) => {
-                result.steps.push(StepResult { n: i + 1, cmd: step_name(step), ms, ok: false, detail: e.clone() });
+                result.steps.push(StepResult {
+                    n: i + 1,
+                    cmd: step_name(step),
+                    ms,
+                    ok: false,
+                    detail: e.clone(),
+                });
                 result.status = "FAIL".into();
                 result.failure = Some(format!("step {} {}: {e}", i + 1, step_name(step)));
                 if !quiet {
-                    println!("   {:>2} ERR {:<22} {:>7.0} ms  {}", i + 1, step_name(step), ms, e);
+                    println!(
+                        "   {:>2} ERR {:<22} {:>7.0} ms  {}",
+                        i + 1,
+                        step_name(step),
+                        ms,
+                        e
+                    );
                 }
                 break;
             }
@@ -1986,7 +2232,9 @@ fn debug_dump(instance: &str) {
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 fn main() {
@@ -1996,7 +2244,9 @@ fn main() {
         return;
     }
     if args.len() < 3 {
-        eprintln!("usage: sensei run <flow.yaml> | sensei suite <dir>  [--apk PATH] [--instance NAME]");
+        eprintln!(
+            "usage: sensei run <flow.yaml> | sensei suite <dir>  [--apk PATH] [--instance NAME]"
+        );
         eprintln!("       [--repeat N] [--json OUT] [--fresh] [--timeout MS] [--shots DIR]");
         eprintln!("       [--record DIR] [--env KEY=VALUE ...]");
         std::process::exit(2);
@@ -2009,8 +2259,12 @@ fn main() {
             eprintln!("sensei: --apk or SENSEI_APK is required");
             std::process::exit(2);
         });
-    let repeat: usize = arg_value(&args, "--repeat").and_then(|v| v.parse().ok()).unwrap_or(1);
-    let timeout: u64 = arg_value(&args, "--timeout").and_then(|v| v.parse().ok()).unwrap_or(15000);
+    let repeat: usize = arg_value(&args, "--repeat")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    let timeout: u64 = arg_value(&args, "--timeout")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(15000);
     let shots = arg_value(&args, "--shots").map(PathBuf::from);
     let fresh = args.iter().any(|a| a == "--fresh");
     let json_out = arg_value(&args, "--json");
@@ -2039,7 +2293,13 @@ fn main() {
         let inst = arg_value(&args, "--instance").unwrap_or_else(|| {
             format!(
                 "sensei-{}",
-                sanitize(target.file_stem().unwrap_or_default().to_string_lossy().as_ref())
+                sanitize(
+                    target
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .as_ref()
+                )
             )
         });
         flows.push((target.clone(), inst));
@@ -2048,7 +2308,11 @@ fn main() {
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
-                    .filter(|p| p.extension().map(|x| x == "yaml" || x == "yml").unwrap_or(false))
+                    .filter(|p| {
+                        p.extension()
+                            .map(|x| x == "yaml" || x == "yml")
+                            .unwrap_or(false)
+                    })
                     .collect()
             })
             .unwrap_or_else(|e| {
@@ -2101,19 +2365,34 @@ fn main() {
                     "    {} {:.0} ms{}",
                     r.status,
                     r.total_ms,
-                    r.failure.as_ref().map(|f| format!("  ({f})")).unwrap_or_default()
+                    r.failure
+                        .as_ref()
+                        .map(|f| format!("  ({f})"))
+                        .unwrap_or_default()
                 );
             }
             if run + 1 == repeat {
                 let mut final_r = r;
                 if repeat > 1 {
-                    final_r.status = if passes == repeat { "PASS".into() } else { "FLAKY".into() };
-                    final_r.failure = if passes == repeat { None } else { Some(format!("{passes}/{repeat} runs passed")) };
+                    final_r.status = if passes == repeat {
+                        "PASS".into()
+                    } else {
+                        "FLAKY".into()
+                    };
+                    final_r.failure = if passes == repeat {
+                        None
+                    } else {
+                        Some(format!("{passes}/{repeat} runs passed"))
+                    };
                     println!("    flake: {}/{} passed", passes, repeat);
                 }
                 println!(
                     "{} {} {:.0} ms ({} steps, {} calls)",
-                    final_r.status, final_r.flow, final_r.total_ms, final_r.steps.len(), final_r.calls
+                    final_r.status,
+                    final_r.flow,
+                    final_r.total_ms,
+                    final_r.steps.len(),
+                    final_r.calls
                 );
                 results.push(final_r);
             }
@@ -2132,7 +2411,11 @@ fn main() {
     if let Some(out) = json_out {
         let body = format!(
             "{{\"flows\":[{}],\"passed\":{},\"total\":{},\"total_ms\":{:.0}}}",
-            results.iter().map(|r| r.to_json()).collect::<Vec<_>>().join(","),
+            results
+                .iter()
+                .map(|r| r.to_json())
+                .collect::<Vec<_>>()
+                .join(","),
             passed,
             results.len(),
             total
